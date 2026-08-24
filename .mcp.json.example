@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "AirSEO": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "/absolute/path/to/lca-deepagents/python",
+        "python",
+        "-m",
+        "lab.seo.server"
+      ]
+    }
+  }
+}

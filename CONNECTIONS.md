@@ -1,150 +1,158 @@
 # What you need to connect
 
-Five skills' worth of agents run on **four** external accounts plus one service you host.
-Nothing here works until these are wired.
+Short version: **Python and two libraries.** That runs the crawl, the technical audit and
+the on-page audit. One optional account unlocks the other two surfaces.
 
-Everything is scoped to a **workspace** — the tenancy key on every tool call. For AutoDS it
-is `autods`. Credentials are per-workspace: you connect your own accounts and we hold no
-keys.
+Nothing here talks to a third-party SEO platform, and nothing phones home.
 
 ---
 
-## 1. AirSEO MCP server — required for everything
+## 1. Python — required
 
-Every skill drives this. Without it the skills have nothing to call.
+Python 3.9+ and two packages:
 
-Add to `.mcp.json` in the project you're working from:
+```bash
+pip install -r requirements.txt      # requests, beautifulsoup4
+```
+
+That is the entire requirement for:
+
+- `scripts/crawl.py` — crawl any site
+- `scripts/audit.py` — technical findings
+- `scripts/onpage.py` — page-vs-keyword scoring
+- `scripts/report.py` — HTML report + CSV
+
+No API key, no account, no service to run. The only cost is the time a crawl takes.
+
+---
+
+## 2. DataForSEO — optional, needed for two things
+
+One account covers **backlinks** and **all five AI engines**. We never call OpenAI,
+Anthropic, Google or Perplexity directly — DataForSEO fronts every one of them, which is why
+a single login is enough.
+
+Sign up at [dataforseo.com](https://dataforseo.com), then:
+
+```bash
+export DATAFORSEO_USERNAME="you@example.com"
+export DATAFORSEO_PASSWORD="..."
+```
+
+**This account gets billed.** Keep a balance on it — `aivis.py` shows your balance and the
+call count before it spends anything.
+
+| Without it | You lose |
+|---|---|
+| Off-page | backlinks, referring domains, toxicity — the whole surface |
+| AI visibility | every engine. The scan cannot run at all |
+| Technical / on-page | **nothing.** These never touch it |
+
+### Optional: the DataForSEO MCP server
+
+For backlinks there is no script — the API already returns what's needed, so the skill drives
+the MCP server directly. Add to `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
-    "AirSEO": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/lca-deepagents/python",
-               "python", "-m", "lab.seo.server"]
+    "dataforseo": {
+      "command": "npx",
+      "args": ["-y", "dataforseo-mcp-server"],
+      "env": {
+        "DATAFORSEO_USERNAME": "${DATAFORSEO_USERNAME}",
+        "DATAFORSEO_PASSWORD": "${DATAFORSEO_PASSWORD}"
+      }
     }
   }
 }
 ```
 
-Verify with `seo_status(workspace="autods")`. If that returns, you're connected.
-
-The server needs two environment variables in `python/.env`:
-
-| Variable | What it's for |
-|---|---|
-| `SUPABASE_URL` | the state store — crawls, audits, reports, prompts |
-| `SUPABASE_SERVICE_ROLE_KEY` | service-role access to it |
+AI visibility does **not** need this — `aivis.py` calls the API itself.
 
 ---
 
-## 2. DataForSEO — required for off-page and AI visibility
+## 3. PageSpeed Insights — optional, for Core Web Vitals
 
-The single vendor behind every paid call. Backlinks, and **all** the AI engines — we never
-call OpenAI, Anthropic, Google or Perplexity directly.
+Speed is not in the crawl. A free Google API key covers it:
 
-Connect it per-workspace through Composio (`ws-<workspace>`), or set env vars for local dev:
-
+```json
+{
+  "mcpServers": {
+    "pagespeed": {
+      "command": "npx",
+      "args": ["-y", "pagespeed-insights-mcp"],
+      "env": { "GOOGLE_API_KEY": "${PAGESPEED_API_KEY}" }
+    }
+  }
+}
 ```
-DATAFORSEO_USERNAME=...
-DATAFORSEO_PASSWORD=...
-```
 
-**This is the account that gets billed.** Keep a balance on it — a scan pre-flights the
-balance, but exhausting it mid-run loses samples you've already paid for.
-
-| Without it | You lose |
-|---|---|
-| Off-page audit | backlinks, referring domains, toxicity — the whole report |
-| AI visibility | every engine. The scan cannot run at all |
+Free tier, generous quota. Without it, say speed was not measured — don't imply the site
+is fast.
 
 ---
 
-## 3. Google Search Console — strongly recommended
+## 4. Google Search Console — optional
 
-Connected via Composio as a per-workspace account. Supplies the truth the crawl can't see.
+There is no integration. If you want traffic context, export the Performance report to CSV
+from Search Console and hand it over — it can be read alongside the findings to rank them by
+what actually earns clicks.
 
-```
-seo_ingest_gsc(workspace="autods", site_url="sc-domain:autods.com", days=28)
-```
-
-`site_url` must match GSC's own property format exactly — `sc-domain:autods.com` for a
-domain property, `https://www.autods.com/` for a URL-prefix one.
-
-Without it you lose Google's own indexing verdicts, the traffic ranking on the Priority tab,
-and the branded/non-branded split. The technical audit still runs; it just can't tell you
-which broken page actually earns clicks.
-
----
-
-## 4. PageSpeed Insights — needed for Core Web Vitals
-
-A free Google API key:
-
-```
-PAGESPEED_API_KEY=...
-```
-
-Feeds lab scores and real-user CrUX field data. **If this hasn't run, the page-speed finding
-silently disappears from the technical report** — the report won't claim the site is fast,
-but it won't mention speed at all. Check for it before concluding there's no speed problem.
-
----
-
-## 5. LibreCrawl — the crawler, self-hosted
-
-The only piece you run rather than connect. It produces every page snapshot and the internal
-link graph, which is the input to the technical and on-page agents.
-
-```
-LIBRECRAWL_URL=http://127.0.0.1:8301
-```
-
-Free to run — it costs hosting, not per-crawl fees. A full AutoDS crawl takes 20-40 minutes
-over roughly 2,800 URLs.
+Deliberately kept manual: an OAuth integration is a lot of setup for something most audits
+don't need.
 
 ---
 
 ## What each skill needs
 
-| Skill | AirSEO | LibreCrawl | GSC | PageSpeed | DataForSEO |
-|---|---|---|---|---|---|
-| `technical-audit` | required | required | recommended | for speed | — |
-| `page-and-link-audit` — on-page | required | required | recommended | — | — |
-| `page-and-link-audit` — off-page | required | — | — | — | **required** |
-| `ai-visibility` | required | — | — | — | **required** |
-
-Only the DataForSEO cells cost money per run. Everything else is free-tier APIs or your own
-hosting.
+| Skill | Python | DataForSEO | PageSpeed |
+|---|---|---|---|
+| `technical-audit` | required | — | optional, for speed |
+| `page-and-link-audit` — on-page | required | — | — |
+| `page-and-link-audit` — off-page | — | **required** | — |
+| `ai-visibility` | required | **required** | — |
 
 ---
 
 ## What it costs to run
 
-Measured against live API calls on the AutoDS workspace:
-
-| Module | Per run |
+| Surface | Cost |
 |---|---|
-| Site crawl / technical / on-page | **$0** |
-| Off-page audit | **$0.21** (8 DataForSEO tasks, +1 per competitor) |
-| AI visibility | **$0.0554** per prompt per sample |
+| Crawl, technical audit, on-page audit | **$0** |
+| Off-page (backlink profile) | ~$0.20 per audit |
+| AI visibility | ~$0.05–0.07 per prompt, per sample |
 
-At 239 approved prompts and 1 sample that's **$13.25 a scan**, so roughly **$13.45/month**
-run monthly, **$58** weekly, **$409** daily.
-
-Prompt count and sample count move that number far more than cadence does.
+Fifty prompts monthly is around $3/month. Two hundred is around $12. Prompt count and sample
+count move that number far more than how often you run it.
 
 ---
 
-## First-run checklist
+## First run
 
-1. `seo_status(workspace)` — confirms AirSEO is connected and shows what's missing
-2. `seo_onboard_client(workspace, domain, brand_terms, competitors)` — the tenancy root.
-   **`brand_terms[0]` is the name every report calls the client**, so get it right
-3. `seo_ingest_gsc(...)` — if GSC is connected
-4. `seo_crawl_site(workspace)` — long; go make coffee
-5. `seo_check_links(workspace, full=True)` — then the technical report is meaningful
+```bash
+pip install -r requirements.txt
 
-A workspace already onboarded to one domain will **refuse** a second one rather than quietly
-overwrite it. That guard exists because onboarding a second brand into an occupied workspace
-used to corrupt the first one silently.
+# 1. crawl small first, to prove it works on this site
+python scripts/crawl.py https://www.example.com --out data/crawl.json --max-pages 50
+
+# 2. then the real one
+python scripts/crawl.py https://www.example.com --out data/crawl.json --max-pages 3000
+
+# 3. findings, with orphans scoped to the folders that matter
+python scripts/audit.py data/crawl.json --out data/findings.json --orphan-folders /blog
+
+# 4. the report
+python scripts/report.py data/findings.json --out reports/technical.html
+```
+
+Open `reports/technical.html` in a browser. The CSV beside it is one row per affected URL.
+
+### Two things that will bite you
+
+**A capped crawl suppresses orphan detection.** If the crawl stops at `--max-pages`, inbound
+link counts are incomplete, so "no links to this page" usually means "we stopped early". The
+report says so rather than listing false orphans. Raise the cap and re-crawl.
+
+**Some sites block non-browser traffic.** If the crawl returns almost nothing, the site is
+refusing the request rather than being empty. Try `--delay 0.5 --workers 2` first.

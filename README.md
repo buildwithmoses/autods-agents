@@ -1,64 +1,67 @@
 # AutoDS Agents
 
-The AirTrigger SEO agents, packaged as Claude Code skills. Three skills covering the four
-report surfaces, driving one MCP server.
+SEO audits as Claude Code skills. Crawl a site, find what's broken, score pages against their
+keywords, check the backlink profile, and measure how the AI engines answer for the brand.
 
-Start with **[CONNECTIONS.md](CONNECTIONS.md)** — nothing runs until the accounts are wired.
+Self-contained. The crawl, the technical audit and the on-page audit need **Python and two
+libraries** — no SEO platform, no subscription, no service to run. One optional DataForSEO
+account unlocks backlinks and AI visibility.
+
+Start with **[CONNECTIONS.md](CONNECTIONS.md)**.
 
 ## The skills
 
-| Skill | Replaces | Ask it for |
+| Skill | Ask it for | Costs |
 |---|---|---|
-| **[technical-audit](skills/technical-audit/SKILL.md)** | Technical agent | crawl, broken links, redirects, orphans, canonicals, indexing, speed |
-| **[page-and-link-audit](skills/page-and-link-audit/SKILL.md)** | On-page + Off-page agents | keyword allocation, page scores, rewrites, backlinks, toxicity |
-| **[ai-visibility](skills/ai-visibility/SKILL.md)** | AEO / GEO agent | mention rate, citations, share of voice, the mention gap |
+| **[technical-audit](skills/technical-audit/SKILL.md)** | crawl, broken links, redirects, orphans, canonicals, metadata | free |
+| **[page-and-link-audit](skills/page-and-link-audit/SKILL.md)** | page scores vs. keywords, rewrites · backlinks, toxicity | on-page free, off-page paid |
+| **[ai-visibility](skills/ai-visibility/SKILL.md)** | mention rate, citations, share of voice, the mention gap | paid |
 
 ## Install
 
-Copy the skills where Claude Code will find them:
-
 ```bash
-cp -r skills/* ~/.claude/skills/          # available everywhere
-# or
-cp -r skills/* /path/to/project/.claude/skills/   # this project only
+pip install -r requirements.txt
+cp -r skills/* ~/.claude/skills/        # or <project>/.claude/skills/
 ```
 
-Then wire the AirSEO MCP server — see [CONNECTIONS.md](CONNECTIONS.md#1-airseo-mcp-server--required-for-everything).
+Skills load from their description, so you don't call them by name. *"What's broken on
+example.com?"* reaches `technical-audit` on its own.
 
-Skills load by description, so you don't invoke them by name. "What's broken on autods.com?"
-reaches `technical-audit` on its own.
+## How it works
 
-## How the four reports relate
-
-One crawl feeds the technical and on-page agents. Off-page and AI visibility each stand
-alone on their own DataForSEO calls.
+Four scripts, each reading the file the last one wrote:
 
 ```
-seo_crawl_site ──┬──> technical-audit ──> report_type="technical"
-                 └──> on-page agent   ──> report_type="onpage"
-
-seo_offpage_audit ──> off-page        ──> report_type="offpage"
-seo_geo_scan      ──> ai-visibility   ──> seo_geo_visibility
+crawl.py   →  crawl.json      every page + every link, with placement
+audit.py   →  findings.json   detectors, then live re-checking of suspect links
+report.py  →  report.html     standalone report + a developer CSV
+onpage.py  →  onpage.json     page scored against its target keyword
+aivis.py   →  aivis.json      the AI engines, asked and tallied
 ```
 
-`report_type="actions"` collapses the first three into one ranked work list, each row tagged
-with who does it and whether it needs publishing.
+Everything is a file on disk. No database, no server, no login.
 
-## Three things that will bite you
+## Three things worth knowing
 
-**Reports are cached; audits are not.** `seo_report` serves stored results and never
-re-spends. Re-running the audit is what refreshes it — so don't re-crawl to "refresh a
-report", and don't re-run an off-page audit to look at one you already have.
+**A dead link and a redirect are different findings.** The crawler follows redirects, so it
+only ever sees where a link landed. `audit.py` goes back and re-requests every suspect target
+with redirects **off**, walking the chain hop by hop. That's what separates "this is 404" from
+"this works but detours" — and a target that simply didn't answer is reported as neither.
 
-**Two of the surfaces cost money per run.** Off-page is ~$0.21. AI visibility is $0.0554 per
-prompt per sample and scales with both. The crawl, the technical audit and the on-page audit
-are free at the margin.
+**Orphan detection needs the sitemap.** A crawler that only follows links can never reach a
+page nothing links to, so the pages you most want flagged are the ones it never sees.
+`crawl.py` seeds from `sitemap.xml` first, then follows links. On a truncated crawl it
+suppresses orphan findings entirely rather than reporting false ones.
 
-**Severity is information.** A 404 and a link that redirects are not the same finding, and a
-target we couldn't reach is neither. Keep them apart when you summarise — collapsing them is
-how a client gets told 77 links are broken when the page is fine.
+**Keyword pairing is required input.** `onpage.py` scores a page against the keyword it is
+meant to rank for. There is no default and no guess — scoring a page without knowing what
+it's for produces confident nonsense.
 
-## Workspaces
+## Limits
 
-Every call takes a `workspace`. It's the tenancy key: config, crawls, audits and reports are
-all scoped to it, and credentials belong to it. AutoDS is `autods`.
+- **No JavaScript rendering.** The crawler reads server HTML. A fully client-rendered site
+  needs a headless browser this repo deliberately doesn't ship.
+- **No Search Console integration.** Export the Performance CSV by hand if you want traffic
+  context.
+- **Off-page has no script.** It drives the DataForSEO MCP server directly, because the API
+  already returns exactly what the report needs.

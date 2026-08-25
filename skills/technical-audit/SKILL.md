@@ -1,67 +1,77 @@
 ---
 name: technical-audit
-description: Run the technical SEO audit for an AutoDS site — crawl, then the ranked findings list covering broken links, redirect chains, orphan pages, canonicals, indexing, page speed and metadata. Use when someone asks for a technical audit, a site crawl, "what's broken on the site", broken/dead links, redirect problems, orphan pages, canonical or noindex issues, Core Web Vitals, or wants the Technical report or its spreadsheet export.
+description: Run a technical SEO audit on a website — crawl it, then produce a ranked findings report covering broken links, redirect chains, orphan pages, canonicals, noindex, titles, metas, H1s and alt text. Use when someone asks for a technical audit or site crawl, "what's broken on the site", broken or dead links, redirect problems, orphan pages, canonical or indexing issues, or wants the technical report or its spreadsheet.
 ---
 
 # Technical Audit
 
-Crawls the site and turns it into one ranked work list. Everything below runs through the
-**AirSEO** MCP server — see `CONNECTIONS.md` at the repo root if a tool is missing.
+Self-contained. Three scripts in this repo, no SEO vendor, no API key, no account.
+The only cost is the time the crawl takes.
 
-`workspace` is the tenancy key on every call. For AutoDS it is `autods`.
+## Run it
 
-## The order that matters
+```bash
+python scripts/crawl.py  https://www.example.com --out data/crawl.json --max-pages 2000
+python scripts/audit.py  data/crawl.json --out data/findings.json --orphan-folders /blog
+python scripts/report.py data/findings.json --out reports/technical.html
+```
 
-A crawl is the input to everything else. Never skip to the report on a stale crawl and
-present it as current — check `seo_status` first.
+That writes a standalone HTML report plus a CSV with one row per affected URL — the
+spreadsheet a developer can work straight from.
 
-1. **`seo_status(workspace)`** — how fresh is what we know? Shows the last crawl, whether
-   GSC data is loaded, and what's missing. Read this before anything else.
-2. **`seo_crawl_site(workspace)`** — the crawl. Blocking, and genuinely slow (AutoDS runs
-   20-40 minutes on ~2,800 URLs). Only re-crawl when the site has actually changed;
-   everything downstream reads the stored run.
-3. **`seo_check_links(workspace, full=True)`** — re-resolves link targets with redirects
-   disabled. Takes a few minutes. **This is what separates a dead link from one that merely
-   redirects**, and without it the report only re-checks what the crawler already suspected.
-4. **`seo_report(workspace, report_type="technical")`** — the audit as Markdown.
+First run on an unfamiliar site: use `--max-pages 50` to confirm it crawls before
+committing to the full run.
+
+## What each step does
+
+**`crawl.py`** — breadth-first, same domain only. Records status, title, meta, headings,
+word count, canonical, robots meta, images missing alt, and every internal link **with its
+placement** (body / nav / footer). Placement is what makes the orphan check meaningful: a
+link in the menu appears on every page and says nothing about which page matters.
+
+Useful flags: `--max-pages` (default 500), `--workers` (default 6), `--delay` to be gentle,
+`--ignore-robots` only with the site owner's say-so.
+
+**`audit.py`** — runs the detectors, then **re-resolves every suspect link target with
+redirects disabled**. That second pass is the whole point: it is what separates a dead link
+from one that merely redirects, and the crawler cannot tell them apart because it follows
+redirects and only records where it landed.
+
+**`report.py`** — renders the HTML and the CSV. Issues, warnings and notes stay in separate
+sections.
 
 ## Reading the findings
 
-The report splits into **Issues** (something is broken), **Warnings** (works, but costs you)
-and **Notes** (housekeeping). That split is the point — do not flatten it back into one list
-when you summarise.
-
-The distinction people get wrong:
-
-| Finding | What it means | Severity |
+| Bucket | Means | Severity |
 |---|---|---|
-| Broken link | Target 404s, or a redirect chain ends on one | Issue — red |
-| Link to a redirect | Target 301s to a live page. It **works** | Warning — yellow |
-| Couldn't verify | We got no answer. Says nothing about the page | Note |
+| Broken link | 404, or a redirect chain ending on one | Issue — red |
+| Link to a redirect | 301 to a live page. It **works** | Warning — yellow |
+| Refused (401/403) | Usually bot protection, not a fault | Warning — verify by hand |
+| Couldn't verify | No answer after retries. Says nothing about the page | Note |
 
-Never report "couldn't verify" as broken. A throttled request is a fact about our check,
-not about their site.
+**Never report the last two as broken.** A throttled request is a fact about our check, not
+about their site. The script already separates them — don't collapse them when you summarise.
 
-## Supporting tools
+## Two guards that will save you
 
-- `seo_crawl_health(workspace)` — detector counts bucketed by severity
-- `seo_index_status(workspace)` — Google's own coverage verdicts (needs GSC)
-- `seo_speed(workspace)` — Core Web Vitals, real-user field data where it exists
-- `seo_link_equity(workspace)` — starved pages, hoarders, PageRank over the link graph
-- `seo_change_events(workspace)` — what changed since the last crawl
-- `seo_page_history(workspace, url)` — one URL across every run
+**Orphans are suppressed on a truncated crawl.** If the crawl hit its page cap, "no inbound
+links" usually means "we stopped before finding them". The report says so instead of listing
+false orphans. Raise `--max-pages` and re-crawl to get real ones.
 
-## Tuning what gets reported
-
-- `seo_set_orphan_folders(workspace, ["/blog"])` — an unlinked `/about` is normal; an
-  unlinked blog post is lost traffic. Scope orphans to the folders that matter.
-- `seo_set_excluded_pages(workspace, ["/authors/"])` — paths whose findings never appear.
+**Scope orphans to folders that matter.** `--orphan-folders /blog,/features`. An unlinked
+`/about` is normal; an unlinked blog post is lost traffic.
 
 ## Rules
 
-- **Never re-crawl to "refresh" a report.** Reports render from stored runs. Re-crawling
-  costs 30+ minutes and changes nothing about a site that hasn't changed.
-- **Page speed needs its collectors to have run.** If the speed finding is missing, the CrUX
-  and PageSpeed caches are empty — say so rather than reporting the site as fast.
-- **Quote counts, not vibes.** "70 dead targets linked from 237 places" beats "several
-  broken links".
+- **Re-crawl only when the site changed.** `audit.py` and `report.py` re-run against a
+  stored crawl in seconds. Re-crawling a large site is a long wait for identical output.
+- **Quote counts, not vibes.** "70 dead targets linked from 237 places" beats "some broken
+  links".
+- **Say when coverage is partial.** If the crawl capped out, lead with that — a clean report
+  on 40 of 2,800 pages is not a clean site.
+
+## Page speed (optional)
+
+Core Web Vitals are not in the crawl. If the **pagespeed** MCP server is connected, call
+`analyze_page_speed` on the handful of pages that matter and add it to the summary. Without
+it, say speed was not measured rather than implying the site is fast.
